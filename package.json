@@ -1,0 +1,27 @@
+{
+  "name": "n8n-nodes-dolibarr",
+  "version": "0.1.0",
+  "description": "n8n community node for the Dolibarr ERP/CRM REST API: third parties, invoices, products and tickets.",
+  "keywords": ["n8n-community-node-package", "n8n", "dolibarr", "erp", "crm"],
+  "license": "MIT",
+  "author": { "name": "Javier Navarro Rodríguez" },
+  "repository": { "type": "git", "url": "https://github.com/JavierNavarro12/n8n-nodes-dolibarr.git" },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc && cp nodes/Dolibarr/dolibarr.svg dist/nodes/Dolibarr/",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "credentials": ["dist/credentials/DolibarrApi.credentials.js"],
+    "nodes": ["dist/nodes/Dolibarr/Dolibarr.node.js"]
+  },
+  "peerDependencies": { "n8n-workflow": "*" },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "fast-check": "^4.11.0",
+    "n8n-workflow": "^3.5.3",
+    "typescript": "^5.9.0"
+  }
+}

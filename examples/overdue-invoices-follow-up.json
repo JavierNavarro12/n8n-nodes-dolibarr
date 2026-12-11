@@ -1,0 +1,65 @@
+{
+  "name": "Overdue invoices follow-up",
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Every weekday at 9:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [0, 0],
+      "parameters": { "rule": { "interval": [{ "field": "cronExpression", "expression": "0 9 * * 1-5" }] } }
+    },
+    {
+      "id": "a2",
+      "name": "Unpaid invoices",
+      "type": "CUSTOM.dolibarr",
+      "typeVersion": 1,
+      "position": [240, 0],
+      "credentials": { "dolibarrApi": { "id": "dolibarrLocal", "name": "Dolibarr local" } },
+      "parameters": { "resource": "invoice", "operation": "getMany", "returnAll": true, "filters": { "status": "unpaid" } }
+    },
+    {
+      "id": "a3",
+      "name": "Past due date",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [480, 0],
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ Number($json.date_lim_reglement) }}",
+              "rightValue": "={{ $today.toSeconds() }}",
+              "operator": { "type": "number", "operation": "lt" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a4",
+      "name": "Follow-up ticket",
+      "type": "CUSTOM.dolibarr",
+      "typeVersion": 1,
+      "position": [720, 0],
+      "credentials": { "dolibarrApi": { "id": "dolibarrLocal", "name": "Dolibarr local" } },
+      "parameters": {
+        "resource": "ticket",
+        "operation": "create",
+        "subject": "=Overdue invoice {{ $json.ref }}",
+        "message": "=Invoice {{ $json.ref }} ({{ Number($json.total_ttc).toFixed(2) }} EUR) was due on {{ DateTime.fromSeconds(Number($json.date_lim_reglement)).toISODate() }} and is still unpaid. Remaining: {{ Number($json.remaintopay ?? $json.total_ttc).toFixed(2) }} EUR.",
+        "additionalFields": { "fk_soc": "={{ Number($json.socid) }}", "type_code": "COM", "severity_code": "NORMAL" }
+      }
+    }
+  ],
+  "connections": {
+    "Every weekday at 9:00": { "main": [[{ "node": "Unpaid invoices", "type": "main", "index": 0 }]] },
+    "Unpaid invoices": { "main": [[{ "node": "Past due date", "type": "main", "index": 0 }]] },
+    "Past due date": { "main": [[{ "node": "Follow-up ticket", "type": "main", "index": 0 }]] }
+  },
+  "settings": { "executionOrder": "v1", "timezone": "Europe/Madrid" }
+}
