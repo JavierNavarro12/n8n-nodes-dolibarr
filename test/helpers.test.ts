@@ -8,6 +8,7 @@ import {
 	collectPages,
 	errorFromBody,
 	toDolibarrLine,
+	toId,
 	toUnix,
 } from '../nodes/Dolibarr/GenericFunctions';
 
@@ -103,4 +104,16 @@ test('toUnix round-trips ISO dates to whole seconds', () => {
 		}),
 	);
 	assert.throws(() => toUnix('not a date'));
+});
+
+test('toId accepts positive integers only, so nothing else reaches the URL path', () => {
+	fc.assert(fc.property(fc.integer({ min: 1 }), (n) => {
+		assert.equal(toId(n), n);
+		assert.equal(toId(String(n)), n);
+	}));
+	fc.assert(fc.property(fc.string(), (s) => {
+		if (/^\s*\d+\s*$/.test(s) && Number(s) > 0 && Number.isSafeInteger(Number(s))) return;
+		assert.throws(() => toId(s));
+	}));
+	for (const bad of [0, -1, 1.5, NaN, '1/../users', '12?x=1', null, undefined]) assert.throws(() => toId(bad));
 });

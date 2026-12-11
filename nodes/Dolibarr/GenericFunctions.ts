@@ -121,3 +121,12 @@ export function toUnix(date: string): number {
 	if (Number.isNaN(ms)) throw new Error(`Invalid date: ${date}`);
 	return Math.floor(ms / 1000);
 }
+
+/** IDs go into the URL path, so only positive integers are accepted. */
+export function toId(value: unknown): number {
+	const id = typeof value === 'string' && /^\s*\d+\s*$/.test(value) ? Number(value) : value;
+	if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+		throw new Error(`Invalid ID: ${JSON.stringify(value)}. Use a positive whole number.`);
+	}
+	return id;
+}

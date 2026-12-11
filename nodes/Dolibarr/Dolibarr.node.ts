@@ -14,6 +14,7 @@ import {
 	isNotFound,
 	type LineInput,
 	toDolibarrLine,
+	toId,
 	toUnix,
 } from './GenericFunctions';
 
@@ -411,7 +412,7 @@ export class Dolibarr implements INodeType {
 				let result: IDataObject | IDataObject[];
 
 				if (operation === 'get') {
-					const id = this.getNodeParameter('id', i) as number;
+					const id = toId(this.getNodeParameter('id', i));
 					result = await dolibarrRequest.call(this, 'GET', `${base}/${id}`);
 				} else if (operation === 'getMany') {
 					const returnAll = this.getNodeParameter('returnAll', i) as boolean;
@@ -434,10 +435,10 @@ export class Dolibarr implements INodeType {
 					// Instances with a numbering module reject empty codes; "auto" asks for the next one.
 					if (type === 'supplier') Object.assign(body, { fournisseur: 1, code_fournisseur: 'auto' });
 					else Object.assign(body, { client: type === 'prospect' ? 2 : 1, code_client: 'auto' });
-					const id = await dolibarrRequest.call(this, 'POST', base, body);
+					const id = toId(await dolibarrRequest.call(this, 'POST', base, body));
 					result = await dolibarrRequest.call(this, 'GET', `${base}/${id}`);
 				} else if (resource === 'thirdParty' && operation === 'update') {
-					const id = this.getNodeParameter('id', i) as number;
+					const id = toId(this.getNodeParameter('id', i));
 					const body = this.getNodeParameter('updateFields', i, {}) as IDataObject;
 					result = await dolibarrRequest.call(this, 'PUT', `${base}/${id}`, body);
 				} else if (resource === 'invoice' && operation === 'create') {
@@ -451,15 +452,15 @@ export class Dolibarr implements INodeType {
 						lines,
 						...extra,
 					};
-					const id = await dolibarrRequest.call(this, 'POST', base, body);
+					const id = toId(await dolibarrRequest.call(this, 'POST', base, body));
 					if (validate) await dolibarrRequest.call(this, 'POST', `${base}/${id}/validate`, { notrigger: 0 });
 					result = await dolibarrRequest.call(this, 'GET', `${base}/${id}`);
 				} else if (resource === 'invoice' && operation === 'validate') {
-					const id = this.getNodeParameter('id', i) as number;
+					const id = toId(this.getNodeParameter('id', i));
 					await dolibarrRequest.call(this, 'POST', `${base}/${id}/validate`, { notrigger: 0 });
 					result = await dolibarrRequest.call(this, 'GET', `${base}/${id}`);
 				} else if (resource === 'invoice' && operation === 'getPdf') {
-					const id = this.getNodeParameter('id', i) as number;
+					const id = toId(this.getNodeParameter('id', i));
 					const invoice = await dolibarrRequest.call(this, 'GET', `${base}/${id}`);
 					const file = `${invoice.ref}/${invoice.ref}.pdf`;
 					let doc: IDataObject;
@@ -500,7 +501,7 @@ export class Dolibarr implements INodeType {
 						notify_tiers_at_create: notify ? 1 : 0,
 						...extra,
 					};
-					const id = await dolibarrRequest.call(this, 'POST', base, body);
+					const id = toId(await dolibarrRequest.call(this, 'POST', base, body));
 					result = await dolibarrRequest.call(this, 'GET', `${base}/${id}`);
 				} else {
 					throw new NodeOperationError(this.getNode(), `Unsupported operation "${operation}" for "${resource}"`);
