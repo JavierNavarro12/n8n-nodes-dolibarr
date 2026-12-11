@@ -3,3 +3,6 @@ dist/
 .env
 dev/data/
 dev/e2e/credentials.json
+dev/e2e/credentials-extra.json
+dev/e2e/overdue.json
+dev/e2e/error-alert.json

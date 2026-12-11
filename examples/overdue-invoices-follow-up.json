@@ -2,37 +2,238 @@
   "name": "Overdue invoices follow-up",
   "nodes": [
     {
-      "id": "a1",
+      "id": "every-weekday-at-9:00",
       "name": "Every weekday at 9:00",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
-      "position": [0, 0],
-      "parameters": { "rule": { "interval": [{ "field": "cronExpression", "expression": "0 9 * * 1-5" }] } }
+      "position": [
+        0,
+        300
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * 1-5"
+            }
+          ]
+        }
+      }
     },
     {
-      "id": "a2",
+      "id": "config",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        300
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "team",
+              "name": "teamEmail",
+              "value": "finance@demo.test",
+              "type": "string"
+            },
+            {
+              "id": "from",
+              "name": "fromEmail",
+              "value": "billing@demo.test",
+              "type": "string"
+            },
+            {
+              "id": "remind",
+              "name": "remindAfterDays",
+              "value": 7,
+              "type": "number"
+            },
+            {
+              "id": "escalate",
+              "name": "escalateAfterDays",
+              "value": 30,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "unpaid-invoices",
       "name": "Unpaid invoices",
       "type": "CUSTOM.dolibarr",
       "typeVersion": 1,
-      "position": [240, 0],
-      "credentials": { "dolibarrApi": { "id": "dolibarrLocal", "name": "Dolibarr local" } },
-      "parameters": { "resource": "invoice", "operation": "getMany", "returnAll": true, "filters": { "status": "unpaid" } }
+      "position": [
+        440,
+        300
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "getMany",
+        "returnAll": true,
+        "filters": {
+          "status": "unpaid"
+        }
+      },
+      "credentials": {
+        "dolibarrApi": {
+          "id": "dolibarrLocal",
+          "name": "Dolibarr local"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     },
     {
-      "id": "a3",
-      "name": "Past due date",
+      "id": "open-follow-up-tickets",
+      "name": "Open follow-up tickets",
+      "type": "CUSTOM.dolibarr",
+      "typeVersion": 1,
+      "position": [
+        660,
+        300
+      ],
+      "parameters": {
+        "resource": "ticket",
+        "operation": "getMany",
+        "returnAll": true,
+        "filters": {
+          "sqlfilters": "(t.fk_statut:<:8) and (t.subject:like:'Overdue %')"
+        }
+      },
+      "credentials": {
+        "dolibarrApi": {
+          "id": "dolibarrLocal",
+          "name": "Dolibarr local"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "customers",
+      "name": "Customers",
+      "type": "CUSTOM.dolibarr",
+      "typeVersion": 1,
+      "position": [
+        880,
+        300
+      ],
+      "parameters": {
+        "resource": "thirdParty",
+        "operation": "getMany",
+        "returnAll": true,
+        "filters": {
+          "mode": 1
+        }
+      },
+      "credentials": {
+        "dolibarrApi": {
+          "id": "dolibarrLocal",
+          "name": "Dolibarr local"
+        }
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "classify",
+      "name": "Classify",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        300
+      ],
+      "parameters": {
+        "jsCode": "// One item per overdue invoice, with its stage and whether a follow-up ticket is already open.\nconst cfg = $('Config').first().json;\nconst DAY = 86400;\nconst today = $today.toSeconds();\nconst openSubjects = new Set($('Open follow-up tickets').all().map((t) => t.json.subject).filter(Boolean));\nconst customers = new Map($('Customers').all().map((c) => [Number(c.json.id), c.json]));\n\nconst out = [];\nfor (const { json: inv } of $('Unpaid invoices').all()) {\n  const due = Number(inv.date_lim_reglement);\n  if (!due || due >= today) continue;\n  const daysOverdue = Math.round((today - due) / DAY);\n  const customer = customers.get(Number(inv.socid)) ?? {};\n  let stage = 'watch';\n  if (daysOverdue >= cfg.escalateAfterDays) stage = 'escalation';\n  else if (daysOverdue >= cfg.remindAfterDays) stage = customer.email ? 'reminder' : 'escalation';\n  const ticketSubject = `Overdue ${stage}: ${inv.ref}`;\n  out.push({\n    json: {\n      invoiceId: Number(inv.id),\n      ref: inv.ref,\n      customerId: Number(inv.socid),\n      customerName: customer.name ?? `#${inv.socid}`,\n      customerEmail: customer.email || null,\n      dueDate: DateTime.fromSeconds(due).toISODate(),\n      daysOverdue,\n      remaining: Number(inv.remaintopay ?? inv.total_ttc),\n      stage,\n      ticketSubject,\n      alreadyHandled: openSubjects.has(ticketSubject),\n    },\n  });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "summary-by-customer",
+      "name": "Summary by customer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        100
+      ],
+      "parameters": {
+        "jsCode": "// One email-ready summary: overdue amount per customer, oldest first.\nconst rows = $input.all().map((i) => i.json);\nconst byCustomer = new Map();\nfor (const r of rows) {\n  const c = byCustomer.get(r.customerName) ?? { invoices: 0, remaining: 0, oldest: 0 };\n  c.invoices += 1;\n  c.remaining += r.remaining;\n  c.oldest = Math.max(c.oldest, r.daysOverdue);\n  byCustomer.set(r.customerName, c);\n}\nconst eur = (n) => n.toLocaleString('es-ES', { style: 'currency', currency: 'EUR' });\nconst lines = [...byCustomer.entries()]\n  .sort((a, b) => b[1].oldest - a[1].oldest)\n  .map(([name, c]) => `<tr><td>${name}</td><td>${c.invoices}</td><td style=\"text-align:right\">${eur(c.remaining)}</td><td>${c.oldest} days</td></tr>`)\n  .join('');\nconst total = rows.reduce((s, r) => s + r.remaining, 0);\nreturn [{\n  json: {\n    count: rows.length,\n    total: eur(total),\n    html: `<p>${rows.length} overdue invoices, ${eur(total)} pending.</p>\n<table border=\"1\" cellpadding=\"6\" cellspacing=\"0\"><tr><th>Customer</th><th>Invoices</th><th>Pending</th><th>Oldest</th></tr>${lines}</table>`,\n  },\n}];"
+      }
+    },
+    {
+      "id": "email-summary-to-team",
+      "name": "Email summary to team",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1540,
+        100
+      ],
+      "parameters": {
+        "fromEmail": "={{ $('Config').first().json.fromEmail }}",
+        "toEmail": "={{ $('Config').first().json.teamEmail }}",
+        "subject": "=Overdue invoices: {{ $json.count }} ({{ $json.total }})",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "mailpitSmtp",
+          "name": "SMTP"
+        }
+      }
+    },
+    {
+      "id": "needs-action",
+      "name": "Needs action",
       "type": "n8n-nodes-base.filter",
       "typeVersion": 2.2,
-      "position": [480, 0],
+      "position": [
+        1320,
+        400
+      ],
       "parameters": {
         "conditions": {
-          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "loose", "version": 2 },
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
           "conditions": [
             {
-              "id": "c1",
-              "leftValue": "={{ Number($json.date_lim_reglement) }}",
-              "rightValue": "={{ $today.toSeconds() }}",
-              "operator": { "type": "number", "operation": "lt" }
+              "id": "stage",
+              "leftValue": "={{ $json.stage }}",
+              "rightValue": "watch",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            },
+            {
+              "id": "handled",
+              "leftValue": "={{ $json.alreadyHandled }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "false",
+                "singleValue": true
+              }
             }
           ],
           "combinator": "and"
@@ -41,25 +242,500 @@
       }
     },
     {
-      "id": "a4",
-      "name": "Follow-up ticket",
+      "id": "stage",
+      "name": "Stage",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1540,
+        400
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "={{ $json.stage }}-equals",
+                    "leftValue": "={{ $json.stage }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "reminder"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Reminder"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "={{ $json.stage }}-equals",
+                    "leftValue": "={{ $json.stage }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "escalation"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Escalation"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "draft-reminder-with-claude",
+      "name": "Draft reminder with Claude",
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        300
+      ],
+      "parameters": {
+        "resource": "text",
+        "operation": "message",
+        "modelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "claude-sonnet-5-5"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=Invoice: {{ $json.ref }}\nCustomer: {{ $json.customerName }}\nAmount pending: {{ $json.remaining.toFixed(2) }} EUR\nDue date: {{ $json.dueDate }} ({{ $json.daysOverdue }} days ago)",
+              "role": "user"
+            }
+          ]
+        },
+        "options": {
+          "system": "You write payment reminders for a small company. Write in Spanish, in a friendly and brief tone (under 120 words), mention the invoice reference, amount and due date, say the invoice is attached, and offer to help if there is a problem. Do not invent bank details or penalties. Answer only with JSON: {\"subject\": \"...\", \"body\": \"...\"}.",
+          "maxTokens": 600,
+          "includeMergedResponse": true
+        }
+      },
+      "credentials": {
+        "anthropicApi": {
+          "id": "anthropicMock",
+          "name": "Anthropic"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "parse-draft",
+      "name": "Parse draft",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2040,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Claude answers with {\"subject\", \"body\"}; anything else stops this item with a clear error.\nconst text = $json.merged_response ?? '';\nlet draft;\ntry {\n  draft = JSON.parse(text.replace(/^```(json)?|```$/g, '').trim());\n} catch (e) {\n  throw new Error(`The model did not return JSON: ${text.slice(0, 200)}`);\n}\nif (!draft.subject || !draft.body) throw new Error('The draft needs a subject and a body');\nreturn { json: { ...$('Classify').item.json, draftSubject: draft.subject, draftBody: draft.body } };"
+      }
+    },
+    {
+      "id": "ask-team-to-approve",
+      "name": "Ask team to approve",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2260,
+        300
+      ],
+      "parameters": {
+        "operation": "sendAndWait",
+        "fromEmail": "={{ $('Config').first().json.fromEmail }}",
+        "toEmail": "={{ $('Config').first().json.teamEmail }}",
+        "subject": "=Approve reminder for {{ $json.ref }} ({{ $json.customerName }})",
+        "message": "=To: {{ $json.customerEmail }}\nSubject: {{ $json.draftSubject }}\n\n{{ $json.draftBody }}",
+        "approvalOptions": {
+          "values": {
+            "approvalType": "double",
+            "approveLabel": "Send it",
+            "disapproveLabel": "Don't send"
+          }
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "limitType": "afterTimeInterval",
+              "resumeAmount": 1,
+              "resumeUnit": "days"
+            }
+          },
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "mailpitSmtp",
+          "name": "SMTP"
+        }
+      }
+    },
+    {
+      "id": "approved?",
+      "name": "Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2480,
+        300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "={{ $json.data?.approved }}-true",
+              "leftValue": "={{ $json.data?.approved }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "invoice-pdf",
+      "name": "Invoice PDF",
       "type": "CUSTOM.dolibarr",
       "typeVersion": 1,
-      "position": [720, 0],
-      "credentials": { "dolibarrApi": { "id": "dolibarrLocal", "name": "Dolibarr local" } },
+      "position": [
+        2700,
+        200
+      ],
+      "parameters": {
+        "resource": "invoice",
+        "operation": "getPdf",
+        "id": "={{ $('Parse draft').item.json.invoiceId }}",
+        "generate": true
+      },
+      "credentials": {
+        "dolibarrApi": {
+          "id": "dolibarrLocal",
+          "name": "Dolibarr local"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "email-customer",
+      "name": "Email customer",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2920,
+        200
+      ],
+      "parameters": {
+        "fromEmail": "={{ $('Config').first().json.fromEmail }}",
+        "toEmail": "={{ $('Parse draft').item.json.customerEmail }}",
+        "subject": "={{ $('Parse draft').item.json.draftSubject }}",
+        "emailFormat": "text",
+        "text": "={{ $('Parse draft').item.json.draftBody }}",
+        "options": {
+          "attachments": "data",
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "mailpitSmtp",
+          "name": "SMTP"
+        }
+      }
+    },
+    {
+      "id": "log-reminder-in-dolibarr",
+      "name": "Log reminder in Dolibarr",
+      "type": "CUSTOM.dolibarr",
+      "typeVersion": 1,
+      "position": [
+        3140,
+        300
+      ],
       "parameters": {
         "resource": "ticket",
         "operation": "create",
-        "subject": "=Overdue invoice {{ $json.ref }}",
-        "message": "=Invoice {{ $json.ref }} ({{ Number($json.total_ttc).toFixed(2) }} EUR) was due on {{ DateTime.fromSeconds(Number($json.date_lim_reglement)).toISODate() }} and is still unpaid. Remaining: {{ Number($json.remaintopay ?? $json.total_ttc).toFixed(2) }} EUR.",
-        "additionalFields": { "fk_soc": "={{ Number($json.socid) }}", "type_code": "COM", "severity_code": "NORMAL" }
-      }
+        "subject": "={{ $('Parse draft').item.json.ticketSubject }}",
+        "message": "={{ $('Ask team to approve').item.json.data?.approved ? 'Reminder emailed to ' + $('Parse draft').item.json.customerEmail + ' with the invoice attached.' : 'Reminder drafted but not approved by the team. No email was sent.' }}\n\n{{ $('Parse draft').item.json.draftSubject }}\n{{ $('Parse draft').item.json.draftBody }}",
+        "additionalFields": {
+          "fk_soc": "={{ $('Parse draft').item.json.customerId }}",
+          "type_code": "COM",
+          "severity_code": "LOW"
+        }
+      },
+      "credentials": {
+        "dolibarrApi": {
+          "id": "dolibarrLocal",
+          "name": "Dolibarr local"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
+    },
+    {
+      "id": "escalation-ticket",
+      "name": "Escalation ticket",
+      "type": "CUSTOM.dolibarr",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        520
+      ],
+      "parameters": {
+        "resource": "ticket",
+        "operation": "create",
+        "subject": "={{ $json.ticketSubject }}",
+        "message": "=Invoice {{ $json.ref }} ({{ $json.customerName }}) is {{ $json.daysOverdue }} days overdue. Pending: {{ $json.remaining.toFixed(2) }} EUR, due on {{ $json.dueDate }}.{{ $json.customerEmail ? '' : ' The customer has no email address, so no reminder could be sent.' }}",
+        "additionalFields": {
+          "fk_soc": "={{ $json.customerId }}",
+          "type_code": "COM",
+          "severity_code": "HIGH"
+        }
+      },
+      "credentials": {
+        "dolibarrApi": {
+          "id": "dolibarrLocal",
+          "name": "Dolibarr local"
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000
     }
   ],
   "connections": {
-    "Every weekday at 9:00": { "main": [[{ "node": "Unpaid invoices", "type": "main", "index": 0 }]] },
-    "Unpaid invoices": { "main": [[{ "node": "Past due date", "type": "main", "index": 0 }]] },
-    "Past due date": { "main": [[{ "node": "Follow-up ticket", "type": "main", "index": 0 }]] }
+    "Every weekday at 9:00": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Unpaid invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Unpaid invoices": {
+      "main": [
+        [
+          {
+            "node": "Open follow-up tickets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Open follow-up tickets": {
+      "main": [
+        [
+          {
+            "node": "Customers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customers": {
+      "main": [
+        [
+          {
+            "node": "Classify",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify": {
+      "main": [
+        [
+          {
+            "node": "Summary by customer",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Needs action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summary by customer": {
+      "main": [
+        [
+          {
+            "node": "Email summary to team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs action": {
+      "main": [
+        [
+          {
+            "node": "Stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stage": {
+      "main": [
+        [
+          {
+            "node": "Draft reminder with Claude",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalation ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft reminder with Claude": {
+      "main": [
+        [
+          {
+            "node": "Parse draft",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse draft": {
+      "main": [
+        [
+          {
+            "node": "Ask team to approve",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ask team to approve": {
+      "main": [
+        [
+          {
+            "node": "Approved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved?": {
+      "main": [
+        [
+          {
+            "node": "Invoice PDF",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log reminder in Dolibarr",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Invoice PDF": {
+      "main": [
+        [
+          {
+            "node": "Email customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email customer": {
+      "main": [
+        [
+          {
+            "node": "Log reminder in Dolibarr",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
   },
-  "settings": { "executionOrder": "v1", "timezone": "Europe/Madrid" }
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "errorWorkflow": "errorAlert"
+  }
 }
